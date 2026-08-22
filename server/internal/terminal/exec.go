@@ -72,12 +72,13 @@ func ContainerTermWS(db *gorm.DB) gin.HandlerFunc {
 			ws.WriteJSON(gin.H{"error": err.Error()})
 			return
 		}
+		sizeCh := make(chan [2]uint16, 4)
 		_ = exec.StreamWithContext(c.Request.Context(), remotecommand.StreamOptions{
-			Stdin:  wsReader{ws},
+			Stdin:  wsReader{ws: ws, sizeCh: sizeCh},
 			Stdout: wsWriter{ws},
 			Stderr: wsWriter{ws},
 			Tty:    true,
-			TerminalSizeQueue: sizeQueue{ws: ws},
+			TerminalSizeQueue: sizeQueue{ch: sizeCh},
 		})
 	}
 }
@@ -89,8 +90,11 @@ func loadRestConfig(kubeconfig string) (*rest.Config, error) {
 	return rest.InClusterConfig()
 }
 
-// wsReader 实现 io.Reader：从 WebSocket 读输入
-type wsReader struct{ ws *websocket.Conn }
+// wsReader 实现 io.Reader：从 WebSocket 读输入；resize 帧（首字节 1）转入 sizeCh
+type wsReader struct {
+	ws     *websocket.Conn
+	sizeCh chan [2]uint16
+}
 
 func (r wsReader) Read(p []byte) (int, error) {
 	for {
@@ -101,8 +105,16 @@ func (r wsReader) Read(p []byte) (int, error) {
 		if len(data) == 0 {
 			continue
 		}
-		// 协议约定：首字节 0=原始输入，1=resize {cols,rows}
+		// 协议：首字节 0=原始输入；1+cols(LE16)+rows(LE16)=resize
 		if data[0] == 1 && len(data) == 5 {
+			cols := uint16(data[1]) | uint16(data[2])<<8
+			rows := uint16(data[3]) | uint16(data[4])<<8
+			if r.sizeCh != nil {
+				select {
+				case r.sizeCh <- [2]uint16{cols, rows}:
+				default:
+				}
+			}
 			continue
 		}
 		n := copy(p, data)
@@ -110,11 +122,14 @@ func (r wsReader) Read(p []byte) (int, error) {
 	}
 }
 
-// sizeQueue 实现 remotecommand.TerminalSizeQueue
-type sizeQueue struct{ ws *websocket.Conn }
+// sizeQueue 实现 remotecommand.TerminalSizeQueue，动态响应前端 resize
+type sizeQueue struct{ ch chan [2]uint16 }
 
 func (q sizeQueue) Next() *remotecommand.TerminalSize {
-	// 简化实现：不做动态 resize（前端固定 120x40）
-	return &remotecommand.TerminalSize{Width: 120, Height: 40}
+	size, ok := <-q.ch
+	if !ok {
+		return nil
+	}
+	return &remotecommand.TerminalSize{Width: size[0], Height: size[1]}
 }
 

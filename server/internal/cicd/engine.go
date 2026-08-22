@@ -6,6 +6,8 @@ import (
 	"log"
 	"os/exec"
 	"time"
+
+	"github.com/skyzhao/aiops/internal/notify"
 	"github.com/skyzhao/aiops/internal/model"
 	"gorm.io/gorm"
 )
@@ -32,11 +34,11 @@ func ParseStages(s string) ([]Stage, error) {
 func Run(db *gorm.DB, p model.Pipeline, run *model.PipelineRun) {
 	stages, err := ParseStages(p.Stages)
 	if err != nil {
-		finish(db, run, "failed", "parse stages: "+err.Error())
+		finish(db, p, run, "failed", "parse stages: "+err.Error())
 		return
 	}
 	if len(stages) == 0 {
-		finish(db, run, "failed", "no stages defined")
+		finish(db, p, run, "failed", "no stages defined")
 		return
 	}
 
@@ -63,16 +65,16 @@ func Run(db *gorm.DB, p model.Pipeline, run *model.PipelineRun) {
 			appendLog("%s", out)
 			if err != nil {
 				appendLog("ERROR: %v\n", err)
-				finish(db, run, "failed", "")
+				finish(db, p, run, "failed", "")
 				return
 			}
 		}
 	}
 	appendLog("=== success ===\n")
-	finish(db, run, "success", "")
+	finish(db, p, run, "success", "")
 }
 
-func finish(db *gorm.DB, run *model.PipelineRun, status, err string) {
+func finish(db *gorm.DB, p model.Pipeline, run *model.PipelineRun, status, err string) {
 	now := time.Now()
 	run.Status = status
 	run.EndedAt = &now
@@ -80,4 +82,9 @@ func finish(db *gorm.DB, run *model.PipelineRun, status, err string) {
 		log.Println("[cicd]", err)
 	}
 	db.Save(run)
+	icon := "✅"
+	if status != "success" {
+		icon = "❌"
+	}
+	go notify.SendText(fmt.Sprintf("%s AIOps 流水线 [%s] 运行 #%d %s\n触发：%s", icon, p.Name, run.ID, status, run.TriggerBy))
 }

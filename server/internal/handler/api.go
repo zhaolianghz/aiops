@@ -89,7 +89,20 @@ func (a *API) login(c *gin.Context) {
 		return
 	}
 	var u model.User
-	if err := a.DB.Preload("Roles.Permissions").Where("username = ? AND disabled = false", req.Username).First(&u).Error; err != nil {
+	errLocal := a.DB.Preload("Roles.Permissions").Where("username = ? AND disabled = false", req.Username).First(&u).Error
+	if errLocal != nil {
+		// 本地账号不存在/密码错 → 尝试 LDAP
+		if cfg := auth.LDAPFromEnv(); cfg != nil {
+			if lu, err := auth.LDAPLogin(a.DB, cfg, req.Username, req.Password); err == nil {
+				token, err := middleware.GenerateToken(a.JWTSecret, lu)
+				if err != nil {
+					c.JSON(500, gin.H{"error": err.Error()})
+					return
+				}
+				c.JSON(200, gin.H{"token": token, "user": lu})
+				return
+			}
+		}
 		c.JSON(401, gin.H{"error": "invalid credentials"})
 		return
 	}

@@ -61,5 +61,8 @@ docker compose -f deploy/docker-compose.yml up -d
 - [x] Deployment / Pod 同步与容器终端入口
 - [x] 钉钉扫码 OAuth 登录（可扩展的 Provider 框架，环境变量配置）
 - [x] 流水线 webhook 触发（随机 token 鉴权，兼容 GitLab/Jenkins/Gitea payload，分支校验）
-- [ ] LDAP 登录、EKS kubeconfig（STS token）
+- [x] LDAP 登录（go-ldap，环境变量配置，本地账号不存在时自动回退 LDAP 并开户）
+- [x] 钉钉群机器人通知（流水线运行结果推送，支持加签）
+- [x] 容器终端动态 resize（ResizeObserver + FitAddon + 帧协议）
+- [ ] EKS kubeconfig（STS token）、终端录像落盘、SSH 主机指纹校验
 - [ ] 流水线 webhook 触发、审批门、镜像仓库集成
