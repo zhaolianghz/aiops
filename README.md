@@ -45,8 +45,8 @@ web/               React + Ant Design 前端（后续）
 | 阿里云 | AK/SK | ✅ ECS | ✅ RDS | ✅ ACK | ✅ 自动拉取 |
 | 腾讯云 | AK/SK | ✅ CVM | ✅ CDB | ✅ TKE | ✅ 自动拉取 |
 | AWS | AK/SK | ✅ EC2 | - | ✅ EKS | ✅ STS token 生成 |
-| Azure | 服务主体（Client ID/Secret + Tenant/Subscription） | ✅ VM（含内网 IP） | ✅ PostgreSQL | ✅ AKS | ✅ 自动拉取 |
-| Google Cloud | 服务账号 JSON | ✅ GCE（全 zone） | ✅ Cloud SQL | ✅ GKE | 待实现（需 token 刷新） |
+| Azure | 服务主体（Client ID/Secret + Tenant/Subscription） | ✅ VM（含电源状态/内网 IP） | ✅ PostgreSQL | ✅ AKS | ✅ 自动拉取 |
+| Google Cloud | 服务账号 JSON | ✅ GCE（全 zone） | ✅ Cloud SQL | ✅ GKE | ✅ 连接时自动刷新 token |
 
 ## 快速开始
 
