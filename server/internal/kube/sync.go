@@ -3,8 +3,10 @@ package kube
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"time"
 
+	"github.com/skyzhao/aiops/internal/cloud"
 	"github.com/skyzhao/aiops/internal/cryptox"
 	"github.com/skyzhao/aiops/internal/model"
 	"gorm.io/gorm"
@@ -21,12 +23,36 @@ func loadConfig(kubeconfig string) (*rest.Config, error) {
 	return rest.InClusterConfig()
 }
 
-// Client 返回指定集群的 clientset（kubeconfig 来自数据库，解密后使用）。
-func Client(cl *model.K8sCluster) (*kubernetes.Clientset, error) {
+// refreshGCPToken GCP 集群 kubeconfig 中的静态 token 只有一小时有效，
+// 连接前用云账号的服务账号 JSON 铸造新 token 并替换 kubeconfig 中的 token 行。
+func refreshGCPToken(db *gorm.DB, cl *model.K8sCluster, kubeconfig string) string {
+	if cl.Provider != "gcp" || cl.AccountID == 0 {
+		return kubeconfig
+	}
+	var acct model.CloudAccount
+	if err := db.First(&acct, cl.AccountID).Error; err != nil {
+		return kubeconfig
+	}
+	sa, err := cryptox.Decrypt(acct.Secret)
+	if err != nil {
+		return kubeconfig
+	}
+	tok, err := cloud.GCPTokenFromSA(sa)
+	if err != nil {
+		return kubeconfig
+	}
+	// 我们生成的 kubeconfig 只有一行 "    token: xxx"
+	re := regexp.MustCompile(`(?m)^(\s*token: ).*$`)
+	return re.ReplaceAllString(kubeconfig, "${1}"+tok)
+}
+
+// Client 返回指定集群的 clientset（kubeconfig 来自数据库，解密后使用；GKE 自动刷新 token）。
+func Client(db *gorm.DB, cl *model.K8sCluster) (*kubernetes.Clientset, error) {
 	kubeconfig, err := cryptox.Decrypt(cl.Kubeconfig)
 	if err != nil {
 		return nil, err
 	}
+	kubeconfig = refreshGCPToken(db, cl, kubeconfig)
 	cfg, err := loadConfig(kubeconfig)
 	if err != nil {
 		return nil, err
@@ -34,9 +60,27 @@ func Client(cl *model.K8sCluster) (*kubernetes.Clientset, error) {
 	return kubernetes.NewForConfig(cfg)
 }
 
+// ClientWithConfig 同时返回 clientset 与 rest.Config（SPDY exec 需要）。
+func ClientWithConfig(db *gorm.DB, cl *model.K8sCluster, _ string) (*rest.Config, *kubernetes.Clientset, error) {
+	kubeconfig, err := cryptox.Decrypt(cl.Kubeconfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	kubeconfig = refreshGCPToken(db, cl, kubeconfig)
+	cfg, err := loadConfig(kubeconfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, cs, nil
+}
+
 // Sync 同步集群的 Deployment 与 Pod 列表。
 func Sync(db *gorm.DB, cl *model.K8sCluster) error {
-	cs, err := Client(cl)
+	cs, err := Client(db, cl)
 	if err != nil {
 		return err
 	}

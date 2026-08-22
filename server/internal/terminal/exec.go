@@ -6,11 +6,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/skyzhao/aiops/internal/cryptox"
+	"github.com/skyzhao/aiops/internal/kube"
 	"github.com/skyzhao/aiops/internal/model"
 	"github.com/gorilla/websocket"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/remotecommand"
 	"gorm.io/gorm"
 )
@@ -29,12 +27,10 @@ func ContainerTermWS(db *gorm.DB) gin.HandlerFunc {
 			c.JSON(500, gin.H{"error": "decrypt kubeconfig: " + err.Error()})
 			return
 		}
-		restCfg, err := loadRestConfig(kubeconfig)
-		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
-			return
-		}
-		clientset, err := kubernetes.NewForConfig(restCfg)
+		_ = kubeconfig
+		// 统一走 kube.Client：GKE 集群连接前会自动刷新 access token
+		kubeconfigDec := kubeconfig
+		restCfg, clientset, err := kube.ClientWithConfig(db, &cl, kubeconfigDec)
 		if err != nil {
 			c.JSON(500, gin.H{"error": err.Error()})
 			return
@@ -93,13 +89,6 @@ func ContainerTermWS(db *gorm.DB) gin.HandlerFunc {
 			TerminalSizeQueue: sizeQueue{ch: sizeCh},
 		})
 	}
-}
-
-func loadRestConfig(kubeconfig string) (*rest.Config, error) {
-	if kubeconfig != "" {
-		return clientcmd.RESTConfigFromKubeConfig([]byte(kubeconfig))
-	}
-	return rest.InClusterConfig()
 }
 
 // wsReader 实现 io.Reader：从 WebSocket 读输入；resize 帧（首字节 1）转入 sizeCh

@@ -86,7 +86,7 @@ func (p *azureProvider) armGet(path string) ([]byte, error) {
 func (p *azureProvider) sub() string { return p.cred.Extra["subscription_id"] }
 
 func (p *azureProvider) ListServers(ctx context.Context) ([]model.Server, error) {
-	body, err := p.armGet(fmt.Sprintf("/subscriptions/%s/providers/Microsoft.Compute/virtualMachines?api-version=2023-03-01", p.sub()))
+	body, err := p.armGet(fmt.Sprintf("/subscriptions/%s/providers/Microsoft.Compute/virtualMachines?api-version=2023-03-01&$expand=instanceView", p.sub()))
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +104,9 @@ func (p *azureProvider) ListServers(ctx context.Context) ([]model.Server, error)
 						Properties struct{ Primary bool }
 					}
 				}
+				InstanceView struct {
+					Statuses []struct{ Code string }
+				}
 			}
 			Zones []string
 		}
@@ -119,7 +122,7 @@ func (p *azureProvider) ListServers(ctx context.Context) ([]model.Server, error)
 			InstanceID: "azure:" + vm.Location + ":" + vm.Properties.VMID,
 			Name:       vm.Name,
 			OS:         vm.Properties.StorageProfile.ImageReference.Offer + " " + vm.Properties.StorageProfile.ImageReference.Sku,
-			Status:     "unknown", // 需 instanceView 才有电源状态
+			Status:     azurePowerState(vm.Properties.InstanceView.Statuses),
 		}
 		// 主网卡取内网 IP（每个 VM 一次请求，量大会慢，可后续优化为并行）
 		for _, nic := range vm.Properties.NetworkProfile.NetworkInterfaces {
@@ -251,4 +254,15 @@ func (p *azureProvider) armListKubeconfig(cluster string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// azurePowerState 从 instanceView statuses 提取电源状态
+func azurePowerState(statuses []struct{ Code string }) string {
+	for _, s := range statuses {
+		// 形如 PowerState/running、PowerState/deallocated
+		if strings.HasPrefix(s.Code, "PowerState/") {
+			return strings.TrimPrefix(s.Code, "PowerState/")
+		}
+	}
+	return "unknown"
 }

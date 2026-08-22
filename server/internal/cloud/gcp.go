@@ -2,9 +2,6 @@ package cloud
 
 import (
 	"context"
-	"crypto"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -42,6 +39,12 @@ func (p *gcpProvider) sa() (email, project, privateKeyPEM string, err error) {
 		return "", "", "", fmt.Errorf("invalid service account JSON")
 	}
 	return sa.ClientEmail, sa.ProjectID, sa.PrivateKey, nil
+}
+
+// GCPTokenFromSA 用服务账号 JSON 铸造 access token（供 kube 包连接 GKE 时刷新）
+func GCPTokenFromSA(saJSON string) (string, error) {
+	p := &gcpProvider{cred: Credentials{Secret: saJSON}}
+	return p.token()
 }
 
 // gcpToken 获取（并缓存）OAuth2 access token
@@ -233,13 +236,32 @@ func (p *gcpProvider) ListClusters(ctx context.Context) ([]model.K8sCluster, err
 	}
 	var clusters []model.K8sCluster
 	for _, c := range out.Clusters {
-		// GKE kubeconfig 需 gke-auth-plugin（依赖 access token，静态 kubeconfig 不可持久）
-		// 这里只登记集群信息，终端连接需后续实现 token 刷新（已记录）
-		clusters = append(clusters, model.K8sCluster{
+		rec := model.K8sCluster{
 			Provider: "gcp", Name: c.Name, Region: c.Zone,
 			Version: c.CurrentMasterVersion, Status: strings.ToLower(c.Status),
 			APIServer: "https://" + c.Endpoint,
-		})
+		}
+		// 生成静态 token 版 kubeconfig（1 小时有效；kube.Client 连接时会用新 token 替换刷新）
+		if tok, err := p.token(); err == nil {
+			rec.Kubeconfig = fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://%s
+  name: %s
+contexts:
+- context:
+    cluster: %s
+    user: %s
+  name: %s
+current-context: %s
+users:
+- name: %s
+  user:
+    token: %s
+`, c.Endpoint, c.Name, c.Name, c.Name, c.Name, c.Name, c.Name, tok)
+		}
+		clusters = append(clusters, rec)
 	}
 	return clusters, nil
 }
@@ -248,11 +270,6 @@ func lastSegment(s string) string {
 	parts := strings.Split(s, "/")
 	return parts[len(parts)-1]
 }
-
-var _ = crypto.SHA256
-var _ = sha256.New
-var _ = rand.Reader
-var _ = base64.StdEncoding
 
 func decodeBase64(s string) (string, error) {
 	b, err := base64.StdEncoding.DecodeString(s)
