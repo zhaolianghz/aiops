@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"encoding/base64"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -157,24 +158,131 @@ func (p *awsProvider) ListClusters(ctx context.Context) ([]model.K8sCluster, err
 		return nil, err
 	}
 	var out struct {
-		Clusters []struct {
-			Name    string `json:"name"`
-			Status  string `json:"status"`
-			Version string `json:"version"`
-			Endpoint string `json:"endpoint"`
-			Arn     string `json:"arn"`
-		}
+		Clusters []string `json:"clusters"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, err
 	}
+	ekshost := fmt.Sprintf("eks.%s.amazonaws.com", p.cred.Region)
 	var clusters []model.K8sCluster
-	for _, c := range out.Clusters {
-		// kubeconfig 需 STS presigned token，暂不自动拉取，可手动导入或后续实现
-		clusters = append(clusters, model.K8sCluster{
-			Provider: "aws", Region: p.cred.Region, Name: c.Name,
-			Version: c.Version, Status: c.Status, APIServer: c.Endpoint,
-		})
+	for _, name := range out.Clusters {
+		detail, derr := p.signedGet("eks", ekshost, "/clusters/"+name, "")
+		if derr != nil {
+			continue
+		}
+		var cl struct {
+			Cluster struct {
+				Name    string `json:"name"`
+				Status  string `json:"status"`
+				Version string `json:"version"`
+				Endpoint string `json:"endpoint"`
+				Certificate struct {
+					Data string `json:"data"`
+				} `json:"certificateAuthority"`
+			} `json:"cluster"`
+		}
+		if uerr := json.Unmarshal(detail, &cl); uerr != nil {
+			continue
+		}
+		rec := model.K8sCluster{
+			Provider: "aws", Region: p.cred.Region, Name: name,
+			Version: cl.Cluster.Version, Status: cl.Cluster.Status,
+			APIServer: cl.Cluster.Endpoint,
+		}
+		if kc, err := p.eksKubeconfig(name, cl.Cluster.Endpoint, cl.Cluster.Certificate.Data); err == nil {
+			rec.Kubeconfig = kc
+		}
+		clusters = append(clusters, rec)
 	}
 	return clusters, nil
+}
+
+// ---------- EKS kubeconfig 生成（STS presigned token，官方 k8s-aws-v1 格式） ----------
+
+// presignSTS 生成 GetCallerIdentity 的 SigV4 预签名 URL（15 分钟有效）。
+func (p *awsProvider) presignSTS(sessionName string) (string, error) {
+	host := "sts.amazonaws.com"
+	now := time.Now().UTC()
+	amzdate := now.Format("20060102T150405Z")
+	datestamp := now.Format("20060102")
+
+	params := map[string]string{
+		"Action":          "GetCallerIdentity",
+		"Version":         "2011-06-15",
+		"X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+		"X-Amz-Credential": p.cred.AccessKey + "/" + datestamp + "/us-east-1/sts/aws4_request",
+		"X-Amz-Date":     amzdate,
+		"X-Amz-Expires":  "900",
+		"X-Amz-SignedHeaders": "host",
+		"x-amz-security-token": p.cred.Extra["session_token"],
+	}
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		if params[k] != "" || k == "x-amz-security-token" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	pairs := make([]string, 0, len(keys))
+	for _, k := range keys {
+		pairs = append(pairs, percentEncode(k)+"="+percentEncode(params[k]))
+	}
+	query := strings.Join(pairs, "&")
+
+	// 预签名：payload hash 为 UNSIGNED-PAYLOAD
+	canonicalReq := strings.Join([]string{"GET", "/", query, "host:" + host + "\n", "host", "UNSIGNED-PAYLOAD"}, "\n")
+	scope := datestamp + "/us-east-1/sts/aws4_request"
+	sts := "AWS4-HMAC-SHA256\n" + amzdate + "\n" + scope + "\n" + sha256hex(canonicalReq)
+
+	kDate := hmacSHA256("AWS4"+p.cred.Secret, datestamp)
+	kRegion := hmacSHA256(string(kDate), "us-east-1")
+	kService := hmacSHA256(string(kRegion), "sts")
+	kSigning := hmacSHA256(string(kService), "aws4_request")
+	mac := hmac.New(sha256.New, kSigning)
+	mac.Write([]byte(sts))
+	sig := hex.EncodeToString(mac.Sum(nil))
+
+	// 重新拼 query 带签名（保持排序）
+	filtered := map[string]string{}
+	for k, v := range params {
+		filtered[k] = v
+	}
+	filtered["X-Amz-Signature"] = sig
+	keys = keys[:0]
+	for k := range filtered {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	pairs = pairs[:0]
+	for _, k := range keys {
+		pairs = append(pairs, percentEncode(k)+"="+percentEncode(filtered[k]))
+	}
+	return "https://" + host + "/?" + strings.Join(pairs, "&"), nil
+}
+
+// eksKubeconfig 生成使用 presigned token 的 kubeconfig YAML。
+func (p *awsProvider) eksKubeconfig(clusterName, endpoint, caData string) (string, error) {
+	url, err := p.presignSTS("aiops-" + clusterName)
+	if err != nil {
+		return "", err
+	}
+	token := "k8s-aws-v1." + base64.StdEncoding.EncodeToString([]byte(url))
+	return fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: %s
+    certificate-authority-data: %s
+  name: %s
+contexts:
+- context:
+    cluster: %s
+    user: %s
+  name: %s
+current-context: %s
+users:
+- name: %s
+  user:
+    token: %s
+`, endpoint, caData, clusterName, clusterName, clusterName, clusterName, clusterName, clusterName, token), nil
 }

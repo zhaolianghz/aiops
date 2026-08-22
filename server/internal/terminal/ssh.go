@@ -1,8 +1,13 @@
 package terminal
 
 import (
+	"encoding/base64"
+	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -48,9 +53,9 @@ func ServerTermWS(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		cfg := &ssh.ClientConfig{
-			User:            orDefault(srv.SSHUser, "root"),
-			Auth:            authMethods,
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(), // 生产环境应校验主机指纹
+			User: orDefault(srv.SSHUser, "root"),
+			Auth: authMethods,
+			HostKeyCallback: hostKeyCallback(db, &srv), // TOFU：首次记录指纹，之后强校验
 		}
 		client, err := ssh.Dial("tcp", host+":"+strconv.Itoa(port), cfg)
 		if err != nil {
@@ -73,19 +78,33 @@ func ServerTermWS(db *gorm.DB) gin.HandlerFunc {
 		}
 		defer ws.Close()
 
-		// 审计会话
+		// 审计会话 + 录像
 		uid, _ := c.Get("uid")
 		ts := model.TerminalSession{UserID: uid.(uint), Kind: "ssh",
 			Target: "server:" + c.Param("id")}
 		db.Create(&ts)
+		rec, recErr := NewRecorder(ts.ID, "ssh", ts.Target)
+		if recErr != nil {
+			log.Println("recorder:", recErr)
+		}
+		if rec != nil {
+			db.Model(&ts).Update("recording", rec.Path())
+		}
 		defer func() {
 			now := model.TimeNow()
 			ts.EndedAt = &now
 			db.Save(&ts)
+			if rec != nil {
+				rec.Close()
+			}
 		}()
 
-		sess.Stdout = wsWriter{ws}
-		sess.Stderr = wsWriter{ws}
+		var out io.Writer = plainWriter{ws}
+		if rec != nil {
+			out = recordedWriter{ws, rec}
+		}
+		sess.Stdout = out
+		sess.Stderr = out
 		stdin, _ := sess.StdinPipe()
 
 		modes := ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 14400, ssh.TTY_OP_OSPEED: 14400}
@@ -115,13 +134,46 @@ func ServerTermWS(db *gorm.DB) gin.HandlerFunc {
 	}
 }
 
-type wsWriter struct{ ws *websocket.Conn }
+type plainWriter struct{ ws *websocket.Conn }
 
-func (w wsWriter) Write(p []byte) (int, error) {
+func (w plainWriter) Write(p []byte) (int, error) {
 	if err := w.ws.WriteMessage(websocket.TextMessage, p); err != nil {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+type recordedWriter struct {
+	ws  *websocket.Conn
+	rec *Recorder
+}
+
+func (w recordedWriter) Write(p []byte) (int, error) {
+	w.rec.Write(p)
+	if err := w.ws.WriteMessage(websocket.TextMessage, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// hostKeyCallback TOFU 策略：
+// 服务器已存指纹 → 严格比对，不匹配拒绝连接；
+// 未存指纹 → 首次记录（AIOPS_STRICT_HOST_KEY=1 时拒绝未知主机）。
+func hostKeyCallback(db *gorm.DB, srv *model.Server) ssh.HostKeyCallback {
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		fingerprint := base64.StdEncoding.EncodeToString(key.Marshal())
+		if srv.HostKey == "" {
+			if os.Getenv("AIOPS_STRICT_HOST_KEY") == "1" {
+				return fmt.Errorf("unknown host key for %s (strict mode)", hostname)
+			}
+			db.Model(srv).Update("host_key", fingerprint)
+			return nil
+		}
+		if srv.HostKey != fingerprint {
+			return fmt.Errorf("host key mismatch for %s: possible MITM", hostname)
+		}
+		return nil
+	}
 }
 
 func orDefault(s, def string) string {

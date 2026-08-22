@@ -64,5 +64,7 @@ docker compose -f deploy/docker-compose.yml up -d
 - [x] LDAP 登录（go-ldap，环境变量配置，本地账号不存在时自动回退 LDAP 并开户）
 - [x] 钉钉群机器人通知（流水线运行结果推送，支持加签）
 - [x] 容器终端动态 resize（ResizeObserver + FitAddon + 帧协议）
-- [ ] EKS kubeconfig（STS token）、终端录像落盘、SSH 主机指纹校验
+- [x] EKS kubeconfig 自动生成（STS presigned token，k8s-aws-v1 格式）
+- [x] 终端录像落盘（asciinema v2 格式，`asciinema play` 可回放）
+- [x] SSH 主机指纹校验（TOFU：首次记录，之后强校验防 MITM；`AIOPS_STRICT_HOST_KEY=1` 严格模式）
 - [ ] 流水线 webhook 触发、审批门、镜像仓库集成

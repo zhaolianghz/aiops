@@ -72,6 +72,7 @@ type Server struct {
 	CPU            int
 	MemoryMB       int
 	SSHPort        int `gorm:"default:22" json:"ssh_port"`
+	HostKey        string `gorm:"size:512" json:"-"` // SSH 主机公钥指纹（base64），首次连接自动记录(TOFU)
 	SSHUser        string `gorm:"size:32" json:"ssh_user"`
 	SSHPrivateKey  string `gorm:"type:text" json:"-"`
 	SyncedAt       time.Time

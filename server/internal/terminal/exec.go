@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"io"
 	"log"
 
 	"github.com/gin-gonic/gin"
@@ -60,10 +61,17 @@ func ContainerTermWS(db *gorm.DB) gin.HandlerFunc {
 		ts := model.TerminalSession{UserID: uid.(uint), Kind: "exec",
 			Target: c.Param("cluster") + ":" + c.Param("ns") + ":" + c.Param("pod")}
 		db.Create(&ts)
+		rec, _ := NewRecorder(ts.ID, "exec", ts.Target)
+		if rec != nil {
+			db.Model(&ts).Update("recording", rec.Path())
+		}
 		defer func() {
 			now := model.TimeNow()
 			ts.EndedAt = &now
 			db.Save(&ts)
+			if rec != nil {
+				rec.Close()
+			}
 			ws.Close()
 		}()
 
@@ -73,10 +81,14 @@ func ContainerTermWS(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 		sizeCh := make(chan [2]uint16, 4)
+		var out io.Writer = plainWriter{ws}
+		if rec != nil {
+			out = recordedWriter{ws, rec}
+		}
 		_ = exec.StreamWithContext(c.Request.Context(), remotecommand.StreamOptions{
 			Stdin:  wsReader{ws: ws, sizeCh: sizeCh},
-			Stdout: wsWriter{ws},
-			Stderr: wsWriter{ws},
+			Stdout: out,
+			Stderr: out,
 			Tty:    true,
 			TerminalSizeQueue: sizeQueue{ch: sizeCh},
 		})
