@@ -43,7 +43,7 @@ export default function Servers() {
       <Space style={{ marginBottom: 16 }}>
         <Input.Search placeholder="名称 / IP 搜索" allowClear onSearch={v => { setKw(v); setTimeout(load, 0) }} style={{ width: 260 }} />
         <Select allowClear placeholder="云厂商" style={{ width: 120 }} onChange={v => { setProvider(v); setTimeout(load, 0) }}
-          options={['aliyun', 'tencent', 'aws'].map(p => ({ value: p, label: p }))} />
+          options={['aliyun', 'tencent', 'aws', 'azure', 'gcp'].map(p => ({ value: p, label: p }))} />
         <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>刷新</Button>
       </Space>
       <Table rowKey="id" size="middle" loading={loading} dataSource={rows} columns={cols} />

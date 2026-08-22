@@ -167,9 +167,9 @@ func (a *API) createAccount(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "bad request"})
 		return
 	}
-	valid := map[string]bool{"aliyun": true, "tencent": true, "aws": true}
+	valid := map[string]bool{"aliyun": true, "tencent": true, "aws": true, "azure": true, "gcp": true}
 	if !valid[acct.Provider] {
-		c.JSON(400, gin.H{"error": "provider must be aliyun/tencent/aws"})
+		c.JSON(400, gin.H{"error": "provider must be aliyun/tencent/aws/azure/gcp"})
 		return
 	}
 	// 凭证加密存储

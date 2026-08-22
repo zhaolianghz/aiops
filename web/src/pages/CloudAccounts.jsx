@@ -40,7 +40,13 @@ export default function CloudAccounts() {
     <Table rowKey="id" size="middle" loading={loading} dataSource={rows} columns={cols} />
     <Modal title="添加云账号" open={open} onCancel={() => setOpen(false)} onOk={async () => {
       try {
-        await post('/cloud/accounts', await form.validateFields())
+        const v = await form.validateFields()
+        // azure 的 tenant/subscription 收进 extra JSON
+        if (v.provider === 'azure') {
+          v.extra = JSON.stringify({ tenant_id: v.tenant_id, subscription_id: v.subscription_id })
+          delete v.tenant_id; delete v.subscription_id
+        }
+        await post('/cloud/accounts', v)
         message.success('已创建，正在后台同步')
         setOpen(false); form.resetFields(); load()
       } catch (e) { message.error(e.message) }
@@ -52,11 +58,36 @@ export default function CloudAccounts() {
             { value: 'aliyun', label: '阿里云' },
             { value: 'tencent', label: '腾讯云' },
             { value: 'aws', label: 'AWS' },
+            { value: 'azure', label: 'Azure' },
+            { value: 'gcp', label: 'Google Cloud' },
           ]} />
         </Form.Item>
-        <Form.Item name="region" label="区域" rules={[{ required: true }]}><Input /></Form.Item>
-        <Form.Item name="access_key" label="Access Key ID" rules={[{ required: true }]}><Input /></Form.Item>
-        <Form.Item name="secret" label="Access Key Secret" rules={[{ required: true }]}><Input.Password /></Form.Item>
+        <Form.Item noStyle shouldUpdate={(p, c) => p.provider !== c.provider}>
+          {({ getFieldValue }) => {
+            const pv = Form.useWatch('provider', form)
+            if (pv === 'gcp') {
+              return <>
+                <Form.Item name="region" label="区域" initialValue="global"><Input /></Form.Item>
+                <Form.Item name="access_key" label="服务账号 client_email" rules={[{ required: true }]}><Input /></Form.Item>
+                <Form.Item name="secret" label="服务账号 JSON（完整内容）" rules={[{ required: true }]}><Input.TextArea rows={6} style={{ fontFamily: 'monospace' }} /></Form.Item>
+              </>
+            }
+            if (pv === 'azure') {
+              return <>
+                <Form.Item name="region" label="区域" rules={[{ required: true }]}><Input placeholder="eastasia / eastus" /></Form.Item>
+                <Form.Item name="access_key" label="Client ID (appId)" rules={[{ required: true }]}><Input /></Form.Item>
+                <Form.Item name="secret" label="Client Secret" rules={[{ required: true }]}><Input.Password /></Form.Item>
+                <Form.Item name="tenant_id" label="Tenant ID" rules={[{ required: true }]}><Input /></Form.Item>
+                <Form.Item name="subscription_id" label="Subscription ID" rules={[{ required: true }]}><Input /></Form.Item>
+              </>
+            }
+            return <>
+              <Form.Item name="region" label="区域" rules={[{ required: true }]}><Input /></Form.Item>
+              <Form.Item name="access_key" label="Access Key ID" rules={[{ required: true }]}><Input /></Form.Item>
+              <Form.Item name="secret" label="Access Key Secret" rules={[{ required: true }]}><Input.Password /></Form.Item>
+            </>
+          }}
+        </Form.Item>
         <Form.Item name="enabled" label="启用" valuePropName="checked"><Switch /></Form.Item>
       </Form>
     </Modal>

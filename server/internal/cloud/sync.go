@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"time"
 
@@ -17,11 +18,16 @@ func SyncAccount(db *gorm.DB, acct model.CloudAccount) error {
 	if dec, err := cryptox.Decrypt(secret); err == nil {
 		secret = dec
 	}
-	p := New(acct.Provider, Credentials{
+	cred := Credentials{
 		AccessKey: acct.AccessKey,
 		Secret:    secret,
 		Region:    acct.Region,
-	})
+		Extra:     map[string]string{},
+	}
+	if acct.Extra != "" {
+		_ = json.Unmarshal([]byte(acct.Extra), &cred.Extra)
+	}
+	p := New(acct.Provider, cred)
 	if p == nil {
 		return ErrNotSupported
 	}

@@ -35,9 +35,13 @@ func New(provider string, cred Credentials) Provider {
 		return &tencentProvider{cred: cred}
 	case "aws":
 		return &awsProvider{cred: cred}
+	case "azure":
+		return &azureProvider{cred: cred}
+	case "gcp":
+		return &gcpProvider{cred: cred}
 	default:
 		return nil
 	}
 }
 
-func Providers() []string { return []string{"aliyun", "tencent", "aws"} }
+func Providers() []string { return []string{"aliyun", "tencent", "aws", "azure", "gcp"} }

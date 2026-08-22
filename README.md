@@ -38,6 +38,16 @@ deploy/
 web/               React + Ant Design 前端（后续）
 ```
 
+## 云厂商接入说明
+
+| 厂商 | 凭证 | 服务器 | 数据库 | K8s | kubeconfig |
+|---|---|---|---|---|---|
+| 阿里云 | AK/SK | ✅ ECS | ✅ RDS | ✅ ACK | ✅ 自动拉取 |
+| 腾讯云 | AK/SK | ✅ CVM | ✅ CDB | ✅ TKE | ✅ 自动拉取 |
+| AWS | AK/SK | ✅ EC2 | - | ✅ EKS | ✅ STS token 生成 |
+| Azure | 服务主体（Client ID/Secret + Tenant/Subscription） | ✅ VM（含内网 IP） | ✅ PostgreSQL | ✅ AKS | ✅ 自动拉取 |
+| Google Cloud | 服务账号 JSON | ✅ GCE（全 zone） | ✅ Cloud SQL | ✅ GKE | 待实现（需 token 刷新） |
+
 ## 快速开始
 
 ```bash
