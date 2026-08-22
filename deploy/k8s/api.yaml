@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aiops-api
+  labels: {app: aiops-api}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: aiops-api}
+  template:
+    metadata:
+      labels: {app: aiops-api}
+    spec:
+      containers:
+      - name: api
+        image: aiops/api:latest
+        ports: [{containerPort: 8080}]
+        env:
+        - name: AIOPS_DB_DSN
+          valueFrom: {secretKeyRef: {name: aiops, key: db-dsn}}
+        - name: AIOPS_JWT_SECRET
+          valueFrom: {secretKeyRef: {name: aiops, key: jwt-secret}}
+        - name: AIOPS_REDIS_ADDR
+          value: aiops-redis:6379
+        readinessProbe:
+          httpGet: {path: /api/v1/cloud/providers, port: 8080}
+          initialDelaySeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata: {name: aiops-api}
+spec:
+  selector: {app: aiops-api}
+  ports: [{port: 80, targetPort: 8080}]
+---
+# PostgreSQL / Redis 建议使用云数据库或独立 StatefulSet，此处从简
