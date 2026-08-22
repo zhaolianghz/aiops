@@ -59,5 +59,7 @@ docker compose -f deploy/docker-compose.yml up -d
 - [x] Web 前端（React + AntD + xterm.js）
 - [x] K8s 集群自动发现：阿里云 ACK（含 kubeconfig 自动拉取）、腾讯云 TKE（含 kubeconfig）、AWS EKS（集群列表；kubeconfig 需 STS token，待实现）
 - [x] Deployment / Pod 同步与容器终端入口
-- [ ] LDAP / OAuth / 钉钉扫码登录
+- [x] 钉钉扫码 OAuth 登录（可扩展的 Provider 框架，环境变量配置）
+- [x] 流水线 webhook 触发（随机 token 鉴权，兼容 GitLab/Jenkins/Gitea payload，分支校验）
+- [ ] LDAP 登录、EKS kubeconfig（STS token）
 - [ ] 流水线 webhook 触发、审批门、镜像仓库集成
