@@ -29,6 +29,13 @@ export default function Login() {
             <Input.Password placeholder="密码" />
           </Form.Item>
           <Button type="primary" htmlType="submit" block loading={loading}>登录</Button>
+          <Button block style={{ marginTop: 8 }} onClick={async () => {
+            try {
+              const res = await fetch('/api/v1/auth/oauth/dingtalk/url').then(r => r.json())
+              if (res.error) { message.info('钉钉登录未配置'); return }
+              window.location.href = res.url
+            } catch { message.info('钉钉登录未配置') }
+          }}>钉钉扫码登录</Button>
         </Form>
       </Card>
     </div>

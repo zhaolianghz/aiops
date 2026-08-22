@@ -124,6 +124,7 @@ type Pipeline struct {
 	TargetRef   string `gorm:"size:128" json:"target_ref"` // 集群名或服务器 ID 列表
 	ExternalCI  string `gorm:"size:32" json:"external_ci"` // gitlab/jenkins/argocd/空=自研
 	ExternalURL string `gorm:"size:256" json:"external_url"`
+	WebhookToken string `gorm:"uniqueIndex;size:64" json:"-"` // webhook 触发令牌
 	CreatedBy   uint
 	CreatedAt   time.Time
 	UpdatedAt   time.Time

@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/skyzhao/aiops/internal/auth"
 	"github.com/skyzhao/aiops/internal/cicd"
 	"github.com/skyzhao/aiops/internal/cloud"
 	"github.com/skyzhao/aiops/internal/cryptox"
@@ -24,6 +27,8 @@ func (a *API) Register(r *gin.RouterGroup) {
 	auth := r.Group("/auth")
 	{
 		auth.POST("/login", a.login)
+		auth.GET("/oauth/:provider/url", a.oauthURL)
+		auth.POST("/oauth/:provider/callback", a.oauthCallback)
 		auth.POST("/users", a.adminOnly, a.createUser)
 		auth.GET("/users", a.adminOnly, a.listUsers)
 		auth.GET("/me", a.me)
@@ -54,11 +59,15 @@ func (a *API) Register(r *gin.RouterGroup) {
 		ci.GET("/pipelines", middleware.RequirePerm(a.DB, "pipeline", "view"), a.listPipelines)
 		ci.POST("/pipelines", middleware.RequirePerm(a.DB, "pipeline", "edit"), a.createPipeline)
 		ci.GET("/pipelines/:id", middleware.RequirePerm(a.DB, "pipeline", "view"), a.getPipeline)
+		ci.GET("/pipelines/:id/webhook", middleware.RequirePerm(a.DB, "pipeline", "view"), a.pipelineWebhookURL)
 		ci.DELETE("/pipelines/:id", middleware.RequirePerm(a.DB, "pipeline", "edit"), a.deletePipeline)
 		ci.POST("/pipelines/:id/run", middleware.RequirePerm(a.DB, "pipeline", "deploy"), a.runPipeline)
 		ci.GET("/runs/:id", middleware.RequirePerm(a.DB, "pipeline", "view"), a.getRun)
 		ci.GET("/runs/:id/log", middleware.RequirePerm(a.DB, "pipeline", "view"), a.getRunLog)
 	}
+
+	// webhook 无需登录，凭随机 token 鉴权
+	r.POST("/cicd/webhook/:token", a.pipelineWebhook)
 }
 
 func (a *API) adminOnly(c *gin.Context) {
@@ -262,6 +271,12 @@ func (a *API) createPipeline(c *gin.Context) {
 			return
 		}
 	}
+	// 生成 webhook token
+	if p.WebhookToken == "" {
+		b := make([]byte, 16)
+		rand.Read(b)
+		p.WebhookToken = hex.EncodeToString(b)
+	}
 	if uid, ok := c.Get("uid"); ok {
 		p.CreatedBy = uid.(uint)
 	}
@@ -274,7 +289,7 @@ func (a *API) createPipeline(c *gin.Context) {
 
 func (a *API) getPipeline(c *gin.Context) {
 	var p model.Pipeline
-	if err := a.DB.Preload("CreatedBy").First(&p, c.Param("id")).Error; err != nil {
+	if err := a.DB.First(&p, c.Param("id")).Error; err != nil {
 		c.JSON(404, gin.H{"error": "not found"})
 		return
 	}
@@ -381,4 +396,92 @@ func (a *API) listPods(c *gin.Context) {
 	var pods []model.K8sPod
 	q.Order("namespace, name").Limit(1000).Find(&pods)
 	c.JSON(200, pods)
+}
+
+// ---------- OAuth 登录 ----------
+
+// oauthURL 返回第三方登录跳转地址
+func (a *API) oauthURL(c *gin.Context) {
+	p := auth.Get(c.Param("provider"))
+	if p == nil {
+		c.JSON(404, gin.H{"error": "provider not configured"})
+		return
+	}
+	state := c.Query("state")
+	if state == "" {
+		state = "web"
+	}
+	c.JSON(200, gin.H{"url": p.AuthorizeURL(state)})
+}
+
+// oauthCallback 用授权码换用户信息并签发 JWT
+func (a *API) oauthCallback(c *gin.Context) {
+	p := auth.Get(c.Param("provider"))
+	if p == nil {
+		c.JSON(404, gin.H{"error": "provider not configured"})
+		return
+	}
+	var req struct{ Code string }
+	if err := c.BindJSON(&req); err != nil || req.Code == "" {
+		c.JSON(400, gin.H{"error": "code required"})
+		return
+	}
+	uid, name, email, err := p.ExchangeUserInfo(req.Code)
+	if err != nil {
+		c.JSON(401, gin.H{"error": err.Error()})
+		return
+	}
+	u, err := auth.FindOrCreateUser(a.DB, p.Name(), uid, name, email)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	token, err := middleware.GenerateToken(a.JWTSecret, u)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"token": token, "user": gin.H{"id": u.ID, "username": u.Username, "email": u.Email}})
+}
+
+// ---------- Webhook 触发（无需登录，凭 token） ----------
+
+// pipelineWebhook POST /cicd/webhook/:token
+// 兼容 GitLab/Jenkins/Gitea 等 webhook payload：若带 ref 且流水线配置了 branch，则校验匹配。
+func (a *API) pipelineWebhook(c *gin.Context) {
+	var p model.Pipeline
+	if err := a.DB.Where("webhook_token = ?", c.Param("token")).First(&p).Error; err != nil {
+		c.JSON(404, gin.H{"error": "invalid webhook token"})
+		return
+	}
+	var payload struct {
+		Ref   string `json:"ref"`
+		After string `json:"after"`
+	}
+	_ = c.BindJSON(&payload)
+	if payload.Ref != "" && p.Branch != "" && payload.Ref != "refs/heads/"+p.Branch {
+		c.JSON(200, gin.H{"skipped": true, "reason": "branch mismatch: " + payload.Ref})
+		return
+	}
+	if p.ExternalCI != "" {
+		c.JSON(200, gin.H{"external": true, "url": p.ExternalURL})
+		return
+	}
+	run := model.PipelineRun{PipelineID: p.ID, Status: "pending", TriggerBy: "webhook", Commit: payload.After}
+	if err := a.DB.Create(&run).Error; err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	go cicd.Run(a.DB, p, &run)
+	c.JSON(202, gin.H{"run_id": run.ID})
+}
+
+// pipelineWebhookURL 返回流水线的 webhook 调用地址（供前端展示）
+func (a *API) pipelineWebhookURL(c *gin.Context) {
+	var p model.Pipeline
+	if err := a.DB.First(&p, c.Param("id")).Error; err != nil {
+		c.JSON(404, gin.H{"error": "not found"})
+		return
+	}
+	c.JSON(200, gin.H{"url": "/api/v1/cicd/webhook/" + p.WebhookToken})
 }

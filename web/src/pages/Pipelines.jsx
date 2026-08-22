@@ -28,6 +28,13 @@ export default function Pipelines() {
     const r = await get('/cicd/runs/' + id)
     setDetail(r); setLog(await (await fetch(`/api/v1/cicd/runs/${id}/log`, { headers: { Authorization: 'Bearer ' + getToken() } })).text())
   }
+  const copyWebhook = async (id) => {
+    try {
+      const r = await get(`/cicd/pipelines/${id}/webhook`)
+      await navigator.clipboard.writeText(location.origin + r.url)
+      message.success('Webhook URL 已复制')
+    } catch (e) { message.error(e.message) }
+  }
 
   const cols = [
     { title: '名称', dataIndex: 'name' },
@@ -40,6 +47,7 @@ export default function Pipelines() {
         <Space>
           <Button size="small" type="primary" icon={<CaretRightOutlined />} onClick={() => run(r.id)}>运行</Button>
           <Button size="small" onClick={async () => { const d = await get('/cicd/pipelines/' + r.id); setDetail(d) }}>详情</Button>
+          <Button size="small" onClick={() => copyWebhook(r.id)}>Webhook</Button>
           <Button size="small" danger onClick={async () => { await del('/cicd/pipelines/' + r.id); load() }} />
         </Space>
       )

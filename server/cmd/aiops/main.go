@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"github.com/skyzhao/aiops/internal/auth"
 	"github.com/skyzhao/aiops/internal/cloud"
 	"github.com/skyzhao/aiops/internal/config"
 	"github.com/skyzhao/aiops/internal/handler"
@@ -29,6 +30,7 @@ func main() {
 		log.Fatal("migrate:", err)
 	}
 	seedAdmin(db)
+	auth.NewDingTalkFromEnv() // 环境变量配置后启用钉钉扫码登录
 
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
 	_ = rdb
