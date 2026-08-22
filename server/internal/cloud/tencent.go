@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -160,9 +159,57 @@ func (p *tencentProvider) ListDBInstances(ctx context.Context) ([]model.DBInstan
 	return dbs, nil
 }
 
-// TKE 集群列表暂未实现，可手动导入 kubeconfig。
+
+
+// ---------- TKE 集群自动发现 ----------
+
 func (p *tencentProvider) ListClusters(ctx context.Context) ([]model.K8sCluster, error) {
-	return nil, ErrNotSupported
+	body, err := p.tc3Call("tke", "DescribeClusters", "2018-05-25", `{"Limit":100}`)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Response struct {
+			Clusters []struct {
+				ClusterId string `json:"ClusterId"`
+				ClusterName string `json:"ClusterName"`
+				ClusterStatus string `json:"ClusterStatus"`
+				ClusterVersion string `json:"ClusterVersion"`
+				ClusterOs string `json:"ClusterOs"`
+			}
+		}
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
+	var clusters []model.K8sCluster
+	for _, c := range out.Response.Clusters {
+		cl := model.K8sCluster{
+			Provider: "tencent", Region: p.cred.Region,
+			Name: c.ClusterName, Version: c.ClusterVersion,
+			Status: strings.ToLower(c.ClusterStatus),
+		}
+		if kc, err := p.fetchTKEKubeconfig(c.ClusterId); err == nil {
+			cl.Kubeconfig = kc
+		}
+		clusters = append(clusters, cl)
+	}
+	return clusters, nil
 }
 
-var _ = sort.Strings // 保留依赖提示
+func (p *tencentProvider) fetchTKEKubeconfig(clusterID string) (string, error) {
+	payload := fmt.Sprintf(`{"ClusterId":"%s"}`, clusterID)
+	body, err := p.tc3Call("tke", "DescribeClusterKubeconfig", "2018-05-25", payload)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Response struct {
+			Kubeconfig string `json:"Kubeconfig"`
+		}
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", err
+	}
+	return out.Response.Kubeconfig, nil
+}

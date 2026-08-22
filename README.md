@@ -57,6 +57,7 @@ docker compose -f deploy/docker-compose.yml up -d
 - [x] 自研流水线引擎（阶段化执行 + 实时日志）+ 外部 CI 对接入口
 - [x] 云凭证 / kubeconfig AES-GCM 加密存储
 - [x] Web 前端（React + AntD + xterm.js）
-- [ ] K8s 集群自动发现（ACK ROA / TKE / EKS）与工作负载同步
+- [x] K8s 集群自动发现：阿里云 ACK（含 kubeconfig 自动拉取）、腾讯云 TKE（含 kubeconfig）、AWS EKS（集群列表；kubeconfig 需 STS token，待实现）
+- [x] Deployment / Pod 同步与容器终端入口
 - [ ] LDAP / OAuth / 钉钉扫码登录
 - [ ] 流水线 webhook 触发、审批门、镜像仓库集成

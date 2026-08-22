@@ -69,6 +69,11 @@ func SyncAccount(db *gorm.DB, acct model.CloudAccount) error {
 		for i := range clusters {
 			clusters[i].AccountID = acct.ID
 			clusters[i].SyncedAt = now
+			if clusters[i].Kubeconfig != "" {
+				if enc, err := cryptox.Encrypt(clusters[i].Kubeconfig); err == nil {
+					clusters[i].Kubeconfig = enc
+				}
+			}
 			db.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "name"}},
 				DoUpdates: clause.AssignmentColumns([]string{"version", "status", "synced_at"}),

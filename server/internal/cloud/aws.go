@@ -45,29 +45,35 @@ func sigv4Sign(method, service, host, canonicalURI, query string, payload []byte
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (p *awsProvider) ec2Describe(action string, params map[string]string) ([]byte, error) {
-	host := fmt.Sprintf("ec2.%s.amazonaws.com", p.cred.Region)
+func (p *awsProvider) signedGet(service, host, path, query string) ([]byte, error) {
 	// canonical query 排序
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
+	params := map[string]string{}
+	for _, kv := range strings.Split(query, "&") {
+		if kv == "" {
+			continue
+		}
+		parts := strings.SplitN(kv, "=", 2)
+		if len(parts) == 2 {
+			params[parts[0]] = parts[1]
+		}
 	}
+	keys := make([]string, 0, len(params))
 	sort.Strings(keys)
 	pairs := make([]string, 0, len(keys))
 	for _, k := range keys {
 		pairs = append(pairs, percentEncode(k)+"="+percentEncode(params[k]))
 	}
-	query := strings.Join(pairs, "&")
+	qs := strings.Join(pairs, "&")
 
 	now := time.Now().UTC()
 	amzdate := now.Format("20060102T150405Z")
 	datestamp := now.Format("20060102")
 	payload := ""
-	sig := sigv4Sign("GET", "ec2", host, "/", query, []byte(payload), amzdate, datestamp, p.cred)
-	authorization := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s/%s/ec2/aws4_request, SignedHeaders=host;x-amz-date, Signature=%s",
-		p.cred.AccessKey, datestamp, p.cred.Region, sig)
+	sig := sigv4Sign("GET", service, host, path, qs, []byte(payload), amzdate, datestamp, p.cred)
+	authorization := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s/%s/%s/aws4_request, SignedHeaders=host;x-amz-date, Signature=%s",
+		p.cred.AccessKey, datestamp, p.cred.Region, service, sig)
 
-	req, _ := http.NewRequest("GET", "https://"+host+"/?"+query, nil)
+	req, _ := http.NewRequest("GET", "https://"+host+path+"?"+qs, nil)
 	req.Header.Set("X-Amz-Date", amzdate)
 	req.Header.Set("Authorization", authorization)
 
@@ -78,9 +84,18 @@ func (p *awsProvider) ec2Describe(action string, params map[string]string) ([]by
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("aws %s %s: %s", action, resp.Status, truncate(body, 200))
+		return nil, fmt.Errorf("aws %s %s: %s", path, resp.Status, truncate(body, 200))
 	}
 	return body, nil
+}
+
+func (p *awsProvider) ec2Describe(action string, params map[string]string) ([]byte, error) {
+	host := fmt.Sprintf("ec2.%s.amazonaws.com", p.cred.Region)
+	q := make([]string, 0, len(params))
+	for k, v := range params {
+		q = append(q, percentEncode(k)+"="+percentEncode(v))
+	}
+	return p.signedGet("ec2", host, "/", strings.Join(q, "&"))
 }
 
 func (p *awsProvider) ListServers(ctx context.Context) ([]model.Server, error) {
@@ -136,5 +151,30 @@ func (p *awsProvider) ListDBInstances(ctx context.Context) ([]model.DBInstance, 
 }
 
 func (p *awsProvider) ListClusters(ctx context.Context) ([]model.K8sCluster, error) {
-	return nil, ErrNotSupported // EKS 后续实现
+	host := fmt.Sprintf("eks.%s.amazonaws.com", p.cred.Region)
+	body, err := p.signedGet("eks", host, "/clusters", "")
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Clusters []struct {
+			Name    string `json:"name"`
+			Status  string `json:"status"`
+			Version string `json:"version"`
+			Endpoint string `json:"endpoint"`
+			Arn     string `json:"arn"`
+		}
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
+	var clusters []model.K8sCluster
+	for _, c := range out.Clusters {
+		// kubeconfig 需 STS presigned token，暂不自动拉取，可手动导入或后续实现
+		clusters = append(clusters, model.K8sCluster{
+			Provider: "aws", Region: p.cred.Region, Name: c.Name,
+			Version: c.Version, Status: c.Status, APIServer: c.Endpoint,
+		})
+	}
+	return clusters, nil
 }

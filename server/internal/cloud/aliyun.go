@@ -177,7 +177,84 @@ func (p *aliyunProvider) ListDBInstances(ctx context.Context) ([]model.DBInstanc
 	return dbs, nil
 }
 
-// ACK 是 ROA 风格 API，需单独签名，暂未实现（集群可手动导入 kubeconfig）。
+
+// ---------- ACK 集群自动发现（ROA 风格 API，ACS HMAC-SHA1 签名） ----------
+
+func (p *aliyunProvider) roaCall(path string) ([]byte, error) {
+	host := fmt.Sprintf("cs.%s.aliyuncs.com", p.cred.Region)
+	date := time.Now().UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT")
+	nonce := fmt.Sprintf("%d", time.Now().UnixNano())
+
+	headers := map[string]string{
+		"date":                     date,
+		"x-acs-signature-method":   "HMAC-SHA1",
+		"x-acs-signature-nonce":    nonce,
+		"x-acs-version":            "2015-12-15",
+		"accept":                   "application/json",
+	}
+	// canonicalized headers（x-acs- 前缀，按 key 排序）
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		if strings.HasPrefix(k, "x-acs-") {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var canon strings.Builder
+	for _, k := range keys {
+		canon.WriteString(k + ":" + headers[k] + "\n")
+	}
+	stringToSign := "GET\n\n\n" + date + "\n" + canon.String() + path
+
+	mac := hmac.New(sha1.New, []byte(p.cred.Secret+"&"))
+	mac.Write([]byte(stringToSign))
+	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+
+	req, _ := http.NewRequest("GET", "https://"+host+path, nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Authorization", "acs "+p.cred.AccessKey+":"+sig)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("aliyun ROA %s %s: %s", path, resp.Status, truncate(body, 200))
+	}
+	return body, nil
+}
+
 func (p *aliyunProvider) ListClusters(ctx context.Context) ([]model.K8sCluster, error) {
-	return nil, ErrNotSupported
+	body, err := p.roaCall("/clusters")
+	if err != nil {
+		return nil, err
+	}
+	var clusters []struct {
+		ClusterID    string `json:"cluster_id"`
+		Name         string `json:"name"`
+		RegionID     string `json:"region_id"`
+		State        string `json:"state"`
+		Version      string `json:"current_version"`
+		APIServerSLB string `json:"api_server_slb"`
+	}
+	if err := json.Unmarshal(body, &clusters); err != nil {
+		return nil, err
+	}
+	var out []model.K8sCluster
+	for _, c := range clusters {
+		cl := model.K8sCluster{
+			Provider: "aliyun", Name: c.Name, Region: c.RegionID,
+			Version: c.Version, Status: c.State, APIServer: c.APIServerSLB,
+		}
+		// 自动拉取 kubeconfig（失败不阻塞集群发现）
+		if kc, err := p.roaCall("/clusters/" + c.ClusterID + "/kubeconfig"); err == nil {
+			cl.Kubeconfig = string(kc)
+		}
+		out = append(out, cl)
+	}
+	return out, nil
 }
