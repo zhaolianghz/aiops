@@ -158,7 +158,36 @@ func Migrate(db *gorm.DB) error {
 		&User{}, &Role{}, &Permission{},
 		&CloudAccount{},
 		&Server{}, &DBInstance{}, &K8sCluster{},
+		&K8sDeployment{}, &K8sPod{},
 		&Pipeline{}, &PipelineRun{},
 		&TerminalSession{},
 	)
+}
+
+type K8sDeployment struct {
+	ID        uint   `gorm:"primaryKey" json:"id"`
+	ClusterID uint   `gorm:"index" json:"cluster_id"`
+	Namespace string `gorm:"size:64;index" json:"namespace"`
+	Name      string `gorm:"size:128" json:"name"`
+	Replicas  int    `json:"replicas"`
+	Ready     int    `json:"ready"`
+	Images    string `gorm:"type:text" json:"images"`
+	SyncedAt  time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type K8sPod struct {
+	ID         uint   `gorm:"primaryKey" json:"id"`
+	ClusterID  uint   `gorm:"index" json:"cluster_id"`
+	Namespace  string `gorm:"size:64;index" json:"namespace"`
+	Name       string `gorm:"size:128;index" json:"name"`
+	Node       string `gorm:"size:128" json:"node"`
+	Status     string `gorm:"size:32" json:"status"`
+	PodIP      string `gorm:"size:64" json:"pod_ip"`
+	Containers string `gorm:"type:text" json:"containers"` // JSON [{name,image}]
+	Labels     string `gorm:"type:text" json:"labels"`
+	SyncedAt   time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }

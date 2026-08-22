@@ -8,6 +8,7 @@ import (
 	"github.com/skyzhao/aiops/internal/cicd"
 	"github.com/skyzhao/aiops/internal/cloud"
 	"github.com/skyzhao/aiops/internal/cryptox"
+	"github.com/skyzhao/aiops/internal/kube"
 	"github.com/skyzhao/aiops/internal/middleware"
 	"github.com/skyzhao/aiops/internal/model"
 	"golang.org/x/crypto/bcrypt"
@@ -43,6 +44,9 @@ func (a *API) Register(r *gin.RouterGroup) {
 		assets.GET("/databases", middleware.RequirePerm(a.DB, "db", "view"), a.listDBs)
 		assets.GET("/clusters", middleware.RequirePerm(a.DB, "cluster", "view"), a.listClusters)
 		assets.POST("/clusters", middleware.RequirePerm(a.DB, "cluster", "edit"), a.importCluster)
+		assets.POST("/clusters/:cluster/sync", middleware.RequirePerm(a.DB, "cluster", "edit"), a.syncCluster)
+		assets.GET("/clusters/:cluster/workloads", middleware.RequirePerm(a.DB, "cluster", "view"), a.listWorkloads)
+		assets.GET("/clusters/:cluster/pods", middleware.RequirePerm(a.DB, "cluster", "view"), a.listPods)
 	}
 
 	ci := r.Group("/cicd", middleware.JWTAuth(a.JWTSecret))
@@ -322,4 +326,59 @@ func (a *API) getRunLog(c *gin.Context) {
 		return
 	}
 	c.String(200, run.Log)
+}
+
+// ---------- K8s 资源 ----------
+
+func (a *API) findCluster(c *gin.Context) (*model.K8sCluster, bool) {
+	var cl model.K8sCluster
+	if err := a.DB.Where("id = ? OR name = ?", c.Param("cluster"), c.Param("cluster")).First(&cl).Error; err != nil {
+		c.JSON(404, gin.H{"error": "cluster not found"})
+		return nil, false
+	}
+	return &cl, true
+}
+
+// syncCluster 同步集群的 Deployment/Pod
+func (a *API) syncCluster(c *gin.Context) {
+	cl, ok := a.findCluster(c)
+	if !ok {
+		return
+	}
+	if err := kube.Sync(a.DB, cl); err != nil {
+		c.JSON(502, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"status": "ok"})
+}
+
+func (a *API) listWorkloads(c *gin.Context) {
+	cl, ok := a.findCluster(c)
+	if !ok {
+		return
+	}
+	q := a.DB.Where("cluster_id = ?", cl.ID)
+	if ns := c.Query("ns"); ns != "" {
+		q = q.Where("namespace = ?", ns)
+	}
+	var deps []model.K8sDeployment
+	q.Order("namespace, name").Find(&deps)
+	c.JSON(200, deps)
+}
+
+func (a *API) listPods(c *gin.Context) {
+	cl, ok := a.findCluster(c)
+	if !ok {
+		return
+	}
+	q := a.DB.Where("cluster_id = ?", cl.ID)
+	if ns := c.Query("ns"); ns != "" {
+		q = q.Where("namespace = ?", ns)
+	}
+	if kw := c.Query("keyword"); kw != "" {
+		q = q.Where("name ILIKE ?", "%"+kw+"%")
+	}
+	var pods []model.K8sPod
+	q.Order("namespace, name").Limit(1000).Find(&pods)
+	c.JSON(200, pods)
 }
