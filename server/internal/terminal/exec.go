@@ -1,0 +1,120 @@
+package terminal
+
+import (
+	"log"
+
+	"github.com/gin-gonic/gin"
+	"github.com/skyzhao/aiops/internal/cryptox"
+	"github.com/skyzhao/aiops/internal/model"
+	"github.com/gorilla/websocket"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/tools/remotecommand"
+	"gorm.io/gorm"
+)
+
+// ContainerTermWS: /terminal/cluster/:cluster/ns/:ns/pod/:pod/container/:container
+// 通过集群 kubeconfig 执行 kubectl exec，双向转发 WebSocket。
+func ContainerTermWS(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var cl model.K8sCluster
+		if err := db.Where("name = ?", c.Param("cluster")).First(&cl).Error; err != nil {
+			c.JSON(404, gin.H{"error": "cluster not found"})
+			return
+		}
+		kubeconfig, err := cryptox.Decrypt(cl.Kubeconfig)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "decrypt kubeconfig: " + err.Error()})
+			return
+		}
+		restCfg, err := loadRestConfig(kubeconfig)
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		clientset, err := kubernetes.NewForConfig(restCfg)
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+
+		req := clientset.CoreV1().RESTClient().Post().
+			Resource("pods").
+			Namespace(c.Param("ns")).
+			Name(c.Param("pod")).
+			SubResource("exec").
+			Param("container", c.Param("container")).
+			Param("stdin", "true").
+			Param("stdout", "true").
+			Param("stderr", "true").
+			Param("tty", "true")
+
+		ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+		if err != nil {
+			log.Println("ws upgrade:", err)
+			return
+		}
+
+		uid, _ := c.Get("uid")
+		ts := model.TerminalSession{UserID: uid.(uint), Kind: "exec",
+			Target: c.Param("cluster") + ":" + c.Param("ns") + ":" + c.Param("pod")}
+		db.Create(&ts)
+		defer func() {
+			now := model.TimeNow()
+			ts.EndedAt = &now
+			db.Save(&ts)
+			ws.Close()
+		}()
+
+		exec, err := remotecommand.NewSPDYExecutor(restCfg, "POST", req.URL())
+		if err != nil {
+			ws.WriteJSON(gin.H{"error": err.Error()})
+			return
+		}
+		_ = exec.StreamWithContext(c.Request.Context(), remotecommand.StreamOptions{
+			Stdin:  wsReader{ws},
+			Stdout: wsWriter{ws},
+			Stderr: wsWriter{ws},
+			Tty:    true,
+			TerminalSizeQueue: sizeQueue{ws: ws},
+		})
+	}
+}
+
+func loadRestConfig(kubeconfig string) (*rest.Config, error) {
+	if kubeconfig != "" {
+		return clientcmd.RESTConfigFromKubeConfig([]byte(kubeconfig))
+	}
+	return rest.InClusterConfig()
+}
+
+// wsReader 实现 io.Reader：从 WebSocket 读输入
+type wsReader struct{ ws *websocket.Conn }
+
+func (r wsReader) Read(p []byte) (int, error) {
+	for {
+		_, data, err := r.ws.ReadMessage()
+		if err != nil {
+			return 0, err
+		}
+		if len(data) == 0 {
+			continue
+		}
+		// 协议约定：首字节 0=原始输入，1=resize {cols,rows}
+		if data[0] == 1 && len(data) == 5 {
+			continue
+		}
+		n := copy(p, data)
+		return n, nil
+	}
+}
+
+// sizeQueue 实现 remotecommand.TerminalSizeQueue
+type sizeQueue struct{ ws *websocket.Conn }
+
+func (q sizeQueue) Next() *remotecommand.TerminalSize {
+	// 简化实现：不做动态 resize（前端固定 120x40）
+	return &remotecommand.TerminalSize{Width: 120, Height: 40}
+}
+

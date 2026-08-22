@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/skyzhao/aiops/internal/cryptox"
 	"github.com/skyzhao/aiops/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -12,11 +13,15 @@ import (
 
 // SyncAccount 同步一个云账号的全部资产（upsert by instance_id）。
 func SyncAccount(db *gorm.DB, acct model.CloudAccount) error {
-		p := New(acct.Provider, Credentials{
-			AccessKey: acct.AccessKey,
-			Secret:    acct.Secret,
-			Region:    acct.Region,
-		})
+	secret := acct.Secret
+	if dec, err := cryptox.Decrypt(secret); err == nil {
+		secret = dec
+	}
+	p := New(acct.Provider, Credentials{
+		AccessKey: acct.AccessKey,
+		Secret:    secret,
+		Region:    acct.Region,
+	})
 	if p == nil {
 		return ErrNotSupported
 	}

@@ -1,3 +1,5 @@
 server/aiops
 *.exe
 .env
+web/node_modules/
+web/dist/

@@ -52,8 +52,11 @@ docker compose -f deploy/docker-compose.yml up -d
 
 - [x] 项目骨架、JWT 本地账号、RBAC 模型
 - [x] 云账号接入 + 阿里云/腾讯云/AWS 服务器资产同步
-- [ ] 数据库实例、K8s 集群同步
-- [ ] Web Terminal（服务器 SSH + 容器 exec）
-- [ ] 自研流水线引擎 + GitLab CI/Jenkins/ArgoCD 对接
+- [x] 数据库实例（阿里云 RDS / 腾讯云 CDB）、K8s 集群手动导入
+- [x] Web Terminal（服务器 SSH + 容器 exec，均带会话审计）
+- [x] 自研流水线引擎（阶段化执行 + 实时日志）+ 外部 CI 对接入口
+- [x] 云凭证 / kubeconfig AES-GCM 加密存储
+- [x] Web 前端（React + AntD + xterm.js）
+- [ ] K8s 集群自动发现（ACK ROA / TKE / EKS）与工作负载同步
 - [ ] LDAP / OAuth / 钉钉扫码登录
-- [ ] Web 前端
+- [ ] 流水线 webhook 触发、审批门、镜像仓库集成

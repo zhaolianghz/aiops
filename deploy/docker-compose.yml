@@ -16,16 +16,21 @@ services:
 
   api:
     build: ../server
-    ports: ["8080:8080"]
     environment:
       AIOPS_DB_DSN: host=postgres user=aiops password=aiops dbname=aiops port=5432 sslmode=disable
       AIOPS_REDIS_ADDR: redis:6379
       AIOPS_JWT_SECRET: ${AIOPS_JWT_SECRET:-change-me}
+      AIOPS_SECRET_KEY: ${AIOPS_SECRET_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_started
+
+  web:
+    build: ../web
+    ports: ["80:80"]
+    depends_on: [api]
 
 volumes:
   pgdata:

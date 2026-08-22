@@ -45,6 +45,8 @@ func main() {
 
 	// WebSocket 终端（JWT 从 ?token= 解析，便于浏览器连接）
 	v1.GET("/terminal/server/:id", middleware.JWTAuthQuery(cfg.JWTSecret), terminal.ServerTermWS(db))
+	v1.GET("/terminal/cluster/:cluster/ns/:ns/pod/:pod/container/:container",
+		middleware.JWTAuthQuery(cfg.JWTSecret), terminal.ContainerTermWS(db))
 
 	// 定时资产同步
 	go func() {

@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/skyzhao/aiops/internal/cicd"
 	"github.com/skyzhao/aiops/internal/cloud"
+	"github.com/skyzhao/aiops/internal/cryptox"
 	"github.com/skyzhao/aiops/internal/middleware"
 	"github.com/skyzhao/aiops/internal/model"
 	"golang.org/x/crypto/bcrypt"
@@ -40,6 +43,17 @@ func (a *API) Register(r *gin.RouterGroup) {
 		assets.GET("/databases", middleware.RequirePerm(a.DB, "db", "view"), a.listDBs)
 		assets.GET("/clusters", middleware.RequirePerm(a.DB, "cluster", "view"), a.listClusters)
 		assets.POST("/clusters", middleware.RequirePerm(a.DB, "cluster", "edit"), a.importCluster)
+	}
+
+	ci := r.Group("/cicd", middleware.JWTAuth(a.JWTSecret))
+	{
+		ci.GET("/pipelines", middleware.RequirePerm(a.DB, "pipeline", "view"), a.listPipelines)
+		ci.POST("/pipelines", middleware.RequirePerm(a.DB, "pipeline", "edit"), a.createPipeline)
+		ci.GET("/pipelines/:id", middleware.RequirePerm(a.DB, "pipeline", "view"), a.getPipeline)
+		ci.DELETE("/pipelines/:id", middleware.RequirePerm(a.DB, "pipeline", "edit"), a.deletePipeline)
+		ci.POST("/pipelines/:id/run", middleware.RequirePerm(a.DB, "pipeline", "deploy"), a.runPipeline)
+		ci.GET("/runs/:id", middleware.RequirePerm(a.DB, "pipeline", "view"), a.getRun)
+		ci.GET("/runs/:id/log", middleware.RequirePerm(a.DB, "pipeline", "view"), a.getRunLog)
 	}
 }
 
@@ -132,6 +146,15 @@ func (a *API) createAccount(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "provider must be aliyun/tencent/aws"})
 		return
 	}
+	// 凭证加密存储
+	if acct.Secret != "" {
+		enc, err := cryptox.Encrypt(acct.Secret)
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		acct.Secret = enc
+	}
 	if err := a.DB.Create(&acct).Error; err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
@@ -145,6 +168,9 @@ func (a *API) syncAccount(c *gin.Context) {
 	if err := a.DB.First(&acct, c.Param("id")).Error; err != nil {
 		c.JSON(404, gin.H{"error": "not found"})
 		return
+	}
+	if dec, err := cryptox.Decrypt(acct.Secret); err == nil {
+		acct.Secret = dec
 	}
 	if err := cloud.SyncAccount(a.DB, acct); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
@@ -197,9 +223,103 @@ func (a *API) importCluster(c *gin.Context) {
 	if cl.Provider == "" {
 		cl.Provider = "self"
 	}
+	if enc, err := cryptox.Encrypt(cl.Kubeconfig); err == nil {
+		cl.Kubeconfig = enc
+	}
 	if err := a.DB.Create(&cl).Error; err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(201, cl)
+}
+
+// ---------- CI/CD ----------
+
+func (a *API) listPipelines(c *gin.Context) {
+	var ps []model.Pipeline
+	q := a.DB
+	if kw := c.Query("keyword"); kw != "" {
+		q = q.Where("name ILIKE ? OR project ILIKE ?", "%"+kw+"%", "%"+kw+"%")
+	}
+	q.Order("updated_at DESC").Find(&ps)
+	c.JSON(200, ps)
+}
+
+func (a *API) createPipeline(c *gin.Context) {
+	var p model.Pipeline
+	if err := c.BindJSON(&p); err != nil || p.Name == "" {
+		c.JSON(400, gin.H{"error": "bad request"})
+		return
+	}
+	// 校验 stages 是合法 JSON
+	if p.Stages != "" {
+		if _, err := cicd.ParseStages(p.Stages); err != nil {
+			c.JSON(400, gin.H{"error": "invalid stages JSON: " + err.Error()})
+			return
+		}
+	}
+	if uid, ok := c.Get("uid"); ok {
+		p.CreatedBy = uid.(uint)
+	}
+	if err := a.DB.Create(&p).Error; err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(201, p)
+}
+
+func (a *API) getPipeline(c *gin.Context) {
+	var p model.Pipeline
+	if err := a.DB.Preload("CreatedBy").First(&p, c.Param("id")).Error; err != nil {
+		c.JSON(404, gin.H{"error": "not found"})
+		return
+	}
+	var runs []model.PipelineRun
+	a.DB.Where("pipeline_id = ?", p.ID).Order("id DESC").Limit(20).Find(&runs)
+	c.JSON(200, gin.H{"pipeline": p, "runs": runs})
+}
+
+func (a *API) deletePipeline(c *gin.Context) {
+	a.DB.Delete(&model.Pipeline{}, c.Param("id"))
+	a.DB.Where("pipeline_id = ?", c.Param("id")).Delete(&model.PipelineRun{})
+	c.JSON(204, nil)
+}
+
+func (a *API) runPipeline(c *gin.Context) {
+	var p model.Pipeline
+	if err := a.DB.First(&p, c.Param("id")).Error; err != nil {
+		c.JSON(404, gin.H{"error": "not found"})
+		return
+	}
+	// 外部 CI 只做跳转触发记录，不本地执行
+	if p.ExternalCI != "" {
+		c.JSON(200, gin.H{"external": true, "url": p.ExternalURL})
+		return
+	}
+	username, _ := c.Get("username")
+	run := model.PipelineRun{PipelineID: p.ID, Status: "pending", TriggerBy: fmt.Sprint(username)}
+	if err := a.DB.Create(&run).Error; err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	go cicd.Run(a.DB, p, &run)
+	c.JSON(202, run)
+}
+
+func (a *API) getRun(c *gin.Context) {
+	var run model.PipelineRun
+	if err := a.DB.First(&run, c.Param("id")).Error; err != nil {
+		c.JSON(404, gin.H{"error": "not found"})
+		return
+	}
+	c.JSON(200, run)
+}
+
+func (a *API) getRunLog(c *gin.Context) {
+	var run model.PipelineRun
+	if err := a.DB.First(&run, c.Param("id")).Error; err != nil {
+		c.JSON(404, gin.H{"error": "not found"})
+		return
+	}
+	c.String(200, run.Log)
 }
