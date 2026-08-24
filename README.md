@@ -77,4 +77,34 @@ docker compose -f deploy/docker-compose.yml up -d
 - [x] EKS kubeconfig 自动生成（STS presigned token，k8s-aws-v1 格式）
 - [x] 终端录像落盘（asciinema v2 格式，`asciinema play` 可回放）
 - [x] SSH 主机指纹校验（TOFU：首次记录，之后强校验防 MITM；`AIOPS_STRICT_HOST_KEY=1` 严格模式）
-- [ ] 流水线 webhook 触发、审批门、镜像仓库集成
+- [x] 监控中心：Agent 主机心跳 / Zabbix & Prometheus 同步 / 监控大屏 / 告警中心 / 链路追踪 OTLP-like ingest
+- [x] 日志中心：Loki / Elasticsearch 查询代理 / 日志库（保存查询） / 日志告警规则 / 按用户的访问权限
+- [x] 数据源统一管理（日志源 + 监控源）
+- [x] AIOps 智能：异常检测（CPU/内存/磁盘突增） / 告警收敛（按 host+metric 聚合） / 洞察列表
+- [x] 资源申请：工单 CRUD + 多步审批 + 决策 Insight 留痕
+- [x] 作业任务：手动 / cron 表达式（5 字段极简 parser） / 目标主机批量执行 / 执行历史回放
+- [x] 应用发布：服务定义 / 发布单（滚动 / 蓝绿 / 灰度） / 回滚 / 镜像仓库（Harbor / ACR / TCR / DockerHub）
+- [x] 资产管理聚合：服务器 / 数据库 / 集群统一视图 + Provider / 状态 / 区域分布可视化
+- [x] 顶层仪表盘：8 项核心指标卡 + 最近告警 / 工单双 List
+- [x] K8s 全局 Deployment / Pod 列表页
+- [x] Agent 时序指标入库（MetricPoint）+ echarts 时序曲线图（详情页）
+- [x] RBAC 管理前端（用户 ↔ 角色 ↔ 权限矩阵）+ 用户角色绑定
+- [x] 多通知渠道：钉钉 / 企业微信 / 飞书 / 通用 Webhook（统一派发，单条测试）
+
+## 功能模块（截图菜单对齐）
+
+| 截图菜单 | 后端 | 前端 |
+|---|---|---|
+| 仪表盘 | `GET /api/v1/dashboard/summary` | `/dashboard` |
+| 资产管理 | `GET /api/v1/assets/{summary,servers,databases,clusters,...}` | `/assets` |
+| Kubernetes | K8s 接口已存在 + `GET /api/v1/k8s/{deployments,pods}` | `/k8s`（Deployment/Pod 列表） |
+| 应用发布 | `/api/v1/release/{services,deployments,registries,...}` | `/release`（3 Tabs） |
+| 监控中心 | `/api/v1/monitoring/{dashboard,agents,alerts,traces,sources,...}` | `/monitoring/overview` + `host/:id` + `hosts` + `traces` + `alerts` |
+| 数据源 | 监控源 + 日志源统一 | `/datasources` |
+| 日志中心 | `/api/v1/logs/{sources,loki/query,es/query,queries,alerts,permissions}` | `/logs/{loki,es,library,alerts,permissions}` |
+| 作业任务 | `/api/v1/jobs/{tasks,runs}` + `StartJobScheduler` cron | `/jobs` |
+| AIOps 智能 | `/api/v1/aiops/{summary,insights,anomalies,clusters,detect,correlate}` | `/aiops` |
+| 资源申请 | `/api/v1/tickets` + `/tickets/:id/decide` | `/request` |
+| 扩展：权限管理 | `/api/v1/admin/{users,roles,...}` | `/permissions` |
+| 扩展：通知渠道 | `/api/v1/notify-channels` | `/notify-channels` |
+- [x] 流水线 webhook 触发（随机 token 鉴权，兼容 GitLab/Jenkins/Gitea payload，分支校验）、审批门（Tickets 多步审批）、镜像仓库集成（Harbor/ACR/TCR/DockerHub）

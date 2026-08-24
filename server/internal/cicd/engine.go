@@ -83,8 +83,21 @@ func finish(db *gorm.DB, p model.Pipeline, run *model.PipelineRun, status, err s
 	}
 	db.Save(run)
 	icon := "✅"
+	level := "info"
 	if status != "success" {
 		icon = "❌"
+		level = "error"
 	}
-	go notify.SendText(fmt.Sprintf("%s AIOps 流水线 [%s] 运行 #%d %s\n触发：%s", icon, p.Name, run.ID, status, run.TriggerBy))
+	text := fmt.Sprintf("%s 运行 #%d %s\n触发：%s", p.Name, run.ID, status, run.TriggerBy)
+	if err != "" {
+		text += "\n错误：" + err
+	}
+	// 兼容老的 env 渠道
+	go notify.SendText(fmt.Sprintf("%s AIOps 流水线 [%s] %s", icon, p.Name, text))
+	// 派发到所有启用的 NotifyChannel（钉钉 / 企业微信 / 飞书 / Webhook）
+	go notify.Send(db, notify.Message{
+		Title: fmt.Sprintf("流水线 [%s] %s", p.Name, status),
+		Text:  text,
+		Level: level,
+	})
 }

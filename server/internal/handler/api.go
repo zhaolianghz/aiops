@@ -45,6 +45,7 @@ func (a *API) Register(r *gin.RouterGroup) {
 
 	assets := r.Group("/assets", middleware.JWTAuth(a.JWTSecret))
 	{
+		assets.GET("/summary", a.assetSummary)
 		assets.GET("/servers", middleware.RequirePerm(a.DB, "server", "view"), a.listServers)
 		assets.GET("/databases", middleware.RequirePerm(a.DB, "db", "view"), a.listDBs)
 		assets.GET("/clusters", middleware.RequirePerm(a.DB, "cluster", "view"), a.listClusters)
@@ -52,6 +53,12 @@ func (a *API) Register(r *gin.RouterGroup) {
 		assets.POST("/clusters/:cluster/sync", middleware.RequirePerm(a.DB, "cluster", "edit"), a.syncCluster)
 		assets.GET("/clusters/:cluster/workloads", middleware.RequirePerm(a.DB, "cluster", "view"), a.listWorkloads)
 		assets.GET("/clusters/:cluster/pods", middleware.RequirePerm(a.DB, "cluster", "view"), a.listPods)
+	}
+
+	// 顶层仪表盘
+	dash := r.Group("/dashboard", middleware.JWTAuth(a.JWTSecret))
+	{
+		dash.GET("/summary", a.dashboardSummary)
 	}
 
 	ci := r.Group("/cicd", middleware.JWTAuth(a.JWTSecret))
@@ -68,6 +75,160 @@ func (a *API) Register(r *gin.RouterGroup) {
 
 	// webhook 无需登录，凭随机 token 鉴权
 	r.POST("/cicd/webhook/:token", a.pipelineWebhook)
+
+	// ---------- 监控中心 ----------
+	mon := r.Group("/monitoring", middleware.JWTAuth(a.JWTSecret))
+	{
+		// 大屏统计（不区分 source，统一聚合）
+		mon.GET("/dashboard/summary", a.monitorSummary)
+
+		// Agent 主机：无需登录，由 Agent 上报
+		r.POST("/monitoring/agent/register", a.agentRegister)
+		r.POST("/monitoring/agent/heartbeat", a.agentHeartbeat)
+		r.GET("/monitoring/agents", middleware.RequirePerm(a.DB, "server", "view"), a.listAgents)
+		r.GET("/monitoring/agents/:id/metrics", middleware.RequirePerm(a.DB, "server", "view"), a.agentMetrics)
+		r.GET("/monitoring/agents/:id/series", middleware.RequirePerm(a.DB, "server", "view"), a.metricSeries)
+		r.POST("/monitoring/agents/install", middleware.RequirePerm(a.DB, "server", "edit"), a.agentInstallScript)
+		r.POST("/monitoring/agents/refresh", middleware.RequirePerm(a.DB, "server", "edit"), a.agentRefresh)
+
+		// Zabbix / Prometheus 数据源配置 + 同步
+		mon.GET("/sources", middleware.RequirePerm(a.DB, "cloud", "view"), a.listMonitorSources)
+		mon.POST("/sources", middleware.RequirePerm(a.DB, "cloud", "edit"), a.createMonitorSource)
+		mon.POST("/sources/:id/sync", middleware.RequirePerm(a.DB, "cloud", "edit"), a.syncMonitorSource)
+		mon.DELETE("/sources/:id", middleware.RequirePerm(a.DB, "cloud", "edit"), a.deleteMonitorSource)
+
+		// 资源监控（Zabbix/Prometheus/Agent host 列表）
+		mon.GET("/hosts", middleware.RequirePerm(a.DB, "server", "view"), a.listMonitorHosts)
+
+		// 告警中心
+		mon.GET("/alerts", middleware.RequirePerm(a.DB, "server", "view"), a.listAlerts)
+		mon.POST("/alerts/:id/ack", middleware.RequirePerm(a.DB, "server", "edit"), a.ackAlert)
+		mon.POST("/alerts/:id/resolve", middleware.RequirePerm(a.DB, "server", "edit"), a.resolveAlert)
+		r.POST("/monitoring/alerts/ingest", a.ingestAlert) // 接收外部 webhook 上报
+
+		// 链路追踪
+		mon.GET("/traces", middleware.RequirePerm(a.DB, "server", "view"), a.listTraces)
+		mon.GET("/traces/:trace_id", middleware.RequirePerm(a.DB, "server", "view"), a.getTrace)
+		r.POST("/monitoring/traces/ingest", a.ingestTrace) // OTLP-like JSON 上报
+
+		// Prometheus 代理
+		mon.POST("/prom/query", middleware.RequirePerm(a.DB, "server", "view"), a.promQuery)
+	}
+
+	// ---------- 日志中心 ----------
+	logs := r.Group("/logs", middleware.JWTAuth(a.JWTSecret))
+	{
+		// 数据源（LogSource）
+		logs.GET("/sources", a.listLogSources)
+		logs.POST("/sources", a.createLogSource)
+		logs.DELETE("/sources/:id", a.deleteLogSource)
+
+		// Loki / ES 代理查询
+		logs.POST("/loki/query", a.lokiQuery)
+		logs.POST("/es/query", a.esQuery)
+		logs.GET("/sources/:id/loki/labels", a.listLokiLabelsProxy)
+		logs.GET("/sources/:id/es/indices", a.listESIndicesProxy)
+
+		// 日志库（保存的查询）
+		logs.GET("/queries", a.listSavedQueries)
+		logs.POST("/queries", a.createSavedQuery)
+		logs.DELETE("/queries/:id", a.deleteSavedQuery)
+
+		// 日志告警规则
+		logs.GET("/alerts", a.listLogAlertRules)
+		logs.POST("/alerts", a.createLogAlertRule)
+		logs.PATCH("/alerts/:id", a.updateLogAlertRule)
+		logs.POST("/alerts/:id/evaluate", a.evaluateLogAlert)
+		logs.DELETE("/alerts/:id", a.deleteLogAlertRule)
+
+		// 日志权限
+		logs.GET("/permissions", a.listLogPermissions)
+		logs.POST("/permissions", a.createLogPermission)
+		logs.DELETE("/permissions/:id", a.deleteLogPermission)
+
+		// 自定义源压测接入
+		r.POST("/logs/ingest", a.ingestLog)
+	}
+
+	// ---------- AIOps 智能 ----------
+	ai := r.Group("/aiops", middleware.JWTAuth(a.JWTSecret))
+	{
+		ai.GET("/summary", a.aiopsSummary)
+		ai.GET("/insights", a.listInsights)
+		ai.POST("/insights", a.createInsight)
+		ai.DELETE("/insights/:id", a.deleteInsight)
+		ai.GET("/anomalies", a.listAnomalies)
+		ai.POST("/detect", a.runAnomalyDetect)
+		ai.GET("/clusters", a.listAlertClusters)
+		ai.POST("/correlate", a.runCorrelation)
+	}
+
+	// ---------- 资源申请 ----------
+	tk := r.Group("/tickets", middleware.JWTAuth(a.JWTSecret))
+	{
+		tk.GET("", a.listTickets)
+		tk.POST("", a.createTicket)
+		tk.GET("/:id", a.getTicket)
+		tk.DELETE("/:id", a.deleteTicket)
+		tk.POST("/:id/decide", a.decideTicket)
+		tk.GET("/approvals", a.listApprovals)
+	}
+
+	// ---------- 作业任务 ----------
+	jb := r.Group("/jobs", middleware.JWTAuth(a.JWTSecret))
+	{
+		jb.GET("/tasks", a.listJobTasks)
+		jb.POST("/tasks", a.createJobTask)
+		jb.PATCH("/tasks/:id", a.updateJobTask)
+		jb.DELETE("/tasks/:id", a.deleteJobTask)
+		jb.POST("/tasks/:id/run", a.runJobTask)
+		jb.GET("/runs", a.listJobRuns)
+	}
+
+	// ---------- 应用发布 ----------
+	rs := r.Group("/release", middleware.JWTAuth(a.JWTSecret))
+	{
+		rs.GET("/services", a.listAppServices)
+		rs.POST("/services", a.createAppService)
+		rs.DELETE("/services/:id", a.deleteAppService)
+
+		rs.GET("/deployments", a.listDeployments)
+		rs.POST("/deployments", a.createDeployment)
+		rs.GET("/deployments/:id", a.getDeployment)
+		rs.POST("/deployments/:id/rollback", a.rollbackDeployment)
+
+		rs.GET("/registries", a.listImageRegistries)
+		rs.POST("/registries", a.createImageRegistry)
+		rs.DELETE("/registries/:id", a.deleteImageRegistry)
+	}
+
+	// ---------- K8s 全局列表 ----------
+	k8sAll := r.Group("/k8s", middleware.JWTAuth(a.JWTSecret))
+	{
+		k8sAll.GET("/deployments", middleware.RequirePerm(a.DB, "cluster", "view"), a.listK8sDeploymentsAll)
+		k8sAll.GET("/pods", middleware.RequirePerm(a.DB, "cluster", "view"), a.listK8sPodsAll)
+	}
+
+	// ---------- 权限管理 ----------
+	adm := r.Group("/admin", middleware.JWTAuth(a.JWTSecret), a.adminOnly)
+	{
+		adm.GET("/users", a.listUsersAdmin)
+		adm.GET("/roles", a.listRolesAdmin)
+		adm.POST("/roles", a.createRole)
+		adm.DELETE("/roles/:id", a.deleteRole)
+		adm.POST("/roles/:id/perms", a.updateRolePerms)
+		adm.POST("/users/:id/roles", a.updateUserRoles)
+	}
+
+	// ---------- 通知渠道 ----------
+	nc := r.Group("/notify-channels", middleware.JWTAuth(a.JWTSecret))
+	{
+		nc.GET("", a.listNotifyChannels)
+		nc.POST("", a.createNotifyChannel)
+		nc.PATCH("/:id", a.updateNotifyChannel)
+		nc.DELETE("/:id", a.deleteNotifyChannel)
+		nc.POST("/:id/test", a.testNotifyChannel)
+	}
 }
 
 func (a *API) adminOnly(c *gin.Context) {
