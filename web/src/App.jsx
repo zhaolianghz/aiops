@@ -35,6 +35,8 @@ import MonitorDetail from './pages/MonitorDetail'
 import K8s from './pages/K8s'
 import Permissions from './pages/Permissions'
 import NotifyChannels from './pages/NotifyChannels'
+import Providers from './pages/Providers'
+import ChatBuddy from './pages/ChatBuddy'
 import Placeholder from './pages/Placeholder'
 
 const { Sider, Content, Header } = Layout
@@ -67,6 +69,7 @@ const items = [
   { key: '/jobs', icon: <ToolOutlined />, label: '作业任务' },
   { key: '/aiops', icon: <RobotOutlined />, label: 'AIOps 智能' },
   { key: '/request', icon: <FileDoneOutlined />, label: '资源申请' },
+  { key: '/chat', icon: <MessageOutlined />, label: '智能问答' },
 ]
 
 function Shell({ children }) {
@@ -77,6 +80,7 @@ function Shell({ children }) {
   const userMenu = [
     { key: 'perm', icon: <KeyOutlined />, label: '权限管理', onClick: () => nav('/permissions') },
     { key: 'notify', icon: <MessageOutlined />, label: '通知渠道', onClick: () => nav('/notify-channels') },
+    { key: 'prov', icon: <RobotOutlined />, label: '服务商配置', onClick: () => nav('/providers') },
     { type: 'divider' },
     { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => { clearToken(); nav('/login') } },
   ]
@@ -149,6 +153,9 @@ export default function App() {
 
         <Route path="/permissions" element={<Guard><Shell><Permissions /></Shell></Guard>} />
         <Route path="/notify-channels" element={<Guard><Shell><NotifyChannels /></Shell></Guard>} />
+
+        <Route path="/chat" element={<Guard><Shell><ChatBuddy /></Shell></Guard>} />
+        <Route path="/providers" element={<Guard><Shell><Providers /></Shell></Guard>} />
 
         <Route path="/logs/loki" element={<Guard><Shell><LogsView engine="loki" /></Shell></Guard>} />
         <Route path="/logs/es" element={<Guard><Shell><LogsView engine="elasticsearch" /></Shell></Guard>} />

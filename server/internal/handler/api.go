@@ -229,6 +229,36 @@ func (a *API) Register(r *gin.RouterGroup) {
 		nc.DELETE("/:id", a.deleteNotifyChannel)
 		nc.POST("/:id/test", a.testNotifyChannel)
 	}
+
+	// ---------- 服务商 / 智能体 ----------
+	prov := r.Group("/providers", middleware.JWTAuth(a.JWTSecret))
+	{
+		prov.GET("", a.listProviders)
+		prov.POST("", a.createProvider)
+		prov.PATCH("/:id", a.updateProvider)
+		prov.DELETE("/:id", a.deleteProvider)
+		prov.POST("/:id/test", a.testProvider)
+	}
+
+	chatG := r.Group("/chat", middleware.JWTAuth(a.JWTSecret))
+	{
+		chatG.GET("/sessions", a.listChatSessions)
+		chatG.POST("/sessions", a.createChatSession)
+		chatG.GET("/sessions/:id", a.getChatSession)
+		chatG.PATCH("/sessions/:id", a.renameChatSession)
+		chatG.POST("/sessions/:id/archive", a.archiveChatSession)
+		chatG.DELETE("/sessions/:id", a.deleteChatSession)
+		chatG.POST("/send", a.chatSend)
+		chatG.POST("/send/stream", a.chatSendStream)
+	}
+
+	wo := r.Group("/work-orders", middleware.JWTAuth(a.JWTSecret))
+	{
+		wo.GET("", a.listWorkOrders)
+		wo.POST("", a.createWorkOrder)
+		wo.PATCH("/:id", a.updateWorkOrder)
+		wo.DELETE("/:id", a.deleteWorkOrder)
+	}
 }
 
 func (a *API) adminOnly(c *gin.Context) {

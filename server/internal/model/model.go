@@ -456,6 +456,62 @@ type ImageRegistry struct {
 	UpdatedAt time.Time
 }
 
+// ---------- 服务商 / 智能体 ----------
+
+// AIProvider 服务商配置（OpenAI / Anthropic / DeepSeek / 通义千问 / Ollama / 自定义）
+type AIProvider struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Name      string    `gorm:"size:64" json:"name"`           // 展示名（"生产 DeepSeek"、"测试 OpenAI"）
+	Type      string    `gorm:"size:32;index" json:"type"`     // openai / anthropic / deepseek / qwen / ollama / custom
+	Endpoint  string    `gorm:"size:512" json:"endpoint"`     // https://api.deepseek.com/v1 / http://localhost:11434/v1
+	APIKey    string    `gorm:"size:512" json:"-"`            // 加密存储
+	Model     string    `gorm:"size:128" json:"model"`        // 默认模型 deepseek-chat / gpt-4o / claude-3-5-sonnet-...
+	Extra     string    `gorm:"type:text" json:"extra"`       // JSON：temperature / max_tokens / proxy
+	Enabled   bool      `json:"enabled"`
+	IsDefault bool      `json:"is_default"`                    // 默认服务商（智能问答首选）
+	LastError string    `json:"last_error"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// ChatSession 智能体对话会话
+type ChatSession struct {
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	UserID     uint      `gorm:"index" json:"user_id"`
+	Title      string    `gorm:"size:256" json:"title"`
+	ProviderID uint      `gorm:"index" json:"provider_id"`
+	ProviderType string  `gorm:"size:32" json:"provider_type"`
+	Model      string    `gorm:"size:128" json:"model"`
+	Archived   bool      `json:"archived"`
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// ChatMessage 对话消息
+type ChatMessage struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	SessionID uint      `gorm:"index" json:"session_id"`
+	Role      string    `gorm:"size:16" json:"role"`     // user / assistant / system
+	Content   string    `gorm:"type:text" json:"content"`
+	Tokens    int       `json:"tokens"`
+	Error     string    `gorm:"size:512" json:"error"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+}
+
+// WorkOrder 维护服务商工单（服务商关联工单时使用）
+type WorkOrder struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	ProviderID  uint      `gorm:"index" json:"provider_id"` // 关联 AIProvider（维护服务商）
+	TicketID    uint      `gorm:"index" json:"ticket_id"`   // 关联 Ticket
+	Title       string    `gorm:"size:256" json:"title"`
+	Status      string    `gorm:"size:16;index" json:"status"` // pending / processing / done / failed
+	Assignee    string    `gorm:"size:64" json:"assignee"`
+	Contact     string    `gorm:"size:256" json:"contact"`     // 联系方式
+	Note        string    `gorm:"type:text" json:"note"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 func Migrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&User{}, &Role{}, &Permission{},
@@ -472,6 +528,7 @@ func Migrate(db *gorm.DB) error {
 		&Ticket{}, &Approval{},
 		&JobTask{}, &JobRun{},
 		&AppService{}, &Deployment{}, &ImageRegistry{},
+		&AIProvider{}, &ChatSession{}, &ChatMessage{}, &WorkOrder{},
 	)
 }
 
